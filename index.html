@@ -14,6 +14,7 @@
   --sans:Calibri,Carlito,"Helvetica Neue",Helvetica,Arial,sans-serif;
   --mono:"Courier New",Courier,ui-monospace,monospace;
   --top-h:0px;
+  --turn:.68s;
   color-scheme:light;
 }
 *{box-sizing:border-box}
@@ -35,8 +36,22 @@ body.at-cover:not(.all) .top .t{visibility:hidden}
 
 /* one page of the book */
 main{padding-top:1rem}
-.page{display:none;background:#fff;border:1px solid var(--line);border-radius:18px;padding:1.5rem 1.8rem 1.7rem;margin:0 auto;box-shadow:0 3px 0 rgba(120,100,60,.08)}
+/* Each page looks like the right-hand page of an open book: a shaded spine on the left, and the edges of more sheets under it. */
+.page{display:none;position:relative;background:#fff linear-gradient(to right,rgba(110,85,35,.14),rgba(110,85,35,.045) 12px,rgba(110,85,35,0) 32px) no-repeat;border:1px solid var(--line);border-radius:7px 18px 18px 7px;padding:1.5rem 1.8rem 1.7rem 2.1rem;margin:0 auto;box-shadow:3px 3px 0 -1px #fffdf8,4px 4px 0 -1px var(--line),7px 7px 0 -2px #fffdf8,8px 8px 0 -2px var(--line),0 12px 22px rgba(110,85,35,.14)}
 .page.is-current{display:block}
+
+/* Turning a page: the page pivots on its left edge, like a page of a book. The script pins the page in place while it turns. */
+.page.turning{display:block !important;pointer-events:none;transform-origin:left center;-webkit-backface-visibility:hidden;backface-visibility:hidden;will-change:transform}
+.page.turn-out,.page.turn-in{box-shadow:16px 0 34px rgba(70,50,15,.30)}
+.page.turn-out{animation:turnOut var(--turn) cubic-bezier(.42,.08,.58,.96) forwards}
+.page.turn-in{animation:turnIn var(--turn) cubic-bezier(.42,.08,.58,.96) both}
+.page.turn-out::after,.page.turn-in::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(to right,rgba(70,50,15,.03),rgba(70,50,15,.30))}
+.page.turn-out::after{animation:shadeIn var(--turn) ease-in forwards}
+.page.turn-in::after{animation:shadeOut var(--turn) ease-out both}
+@keyframes turnOut{from{transform:perspective(2600px) rotateY(0deg)}to{transform:perspective(2600px) rotateY(-91deg)}}
+@keyframes turnIn{from{transform:perspective(2600px) rotateY(-91deg)}to{transform:perspective(2600px) rotateY(0deg)}}
+@keyframes shadeIn{from{opacity:0}to{opacity:1}}
+@keyframes shadeOut{from{opacity:1}to{opacity:0}}
 .running{font-size:.84rem;color:var(--lgrey);margin:0 0 .35rem;letter-spacing:.02em}
 .kicker{font-size:.82rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--moss);margin:0 0 .25rem;line-height:1.4}
 .ptitle{font-family:var(--story);font-weight:700;color:var(--blue);font-size:clamp(1.55rem,3.2vw,2.2rem);line-height:1.18;margin:.1rem 0 .7rem;max-width:22em}
@@ -328,7 +343,7 @@ body:not(.all) #stepsbtn{display:none}
 @media (max-width:760px){
   body{font-size:16px;padding-bottom:92px}
   .wrap{padding:0 12px}
-  .page{padding:1.05rem 1rem 1.2rem;border-radius:14px}
+  .page{padding:1.05rem 1rem 1.2rem 1.2rem;border-radius:5px 14px 14px 5px}
   .spread{display:block}
   .pic{aspect-ratio:4 / 3}
   .picwrap{margin:0 0 .9rem}
@@ -388,7 +403,8 @@ body:not(.all) #stepsbtn{display:none}
 @media print{
   body{font-size:10.5pt;padding-bottom:0;background:#fff}
   .bar,.skip,.top,.banner,.allrow,#openrow,.how,.toc .pg{display:none !important}
-  .page{display:block !important;border:0;box-shadow:none;padding:0;margin:0 0 1.4rem;border-radius:0}
+  .page{display:block !important;border:0;box-shadow:none;padding:0;margin:0 0 1.4rem;border-radius:0;background:#fff;position:static !important;animation:none !important;transform:none !important}
+  .page::after{display:none !important}
   .page + .page{border-top:1px solid #bbb;padding-top:1rem}
   .reveal{display:block !important}
   .design{display:block !important;margin:0 0 1.4rem;break-inside:avoid}
@@ -1006,11 +1022,44 @@ function bringIntoView(el){
   if (r.top - dy < viewTop) dy = r.top - viewTop;
   if (Math.abs(dy) > 1) window.scrollTo({top:Math.max(0, window.pageYOffset + dy), behavior: instant() ? 'auto' : 'smooth'});
 }
+/* Turning a page. The page that leaves (or the page that comes back) is pinned to the window and pivots on its left edge.
+   The storybook does not depend on this: where animation is off, the page simply changes at once. */
+var TURN_MS = 680, turn = null;
+function pin(el, r, z){
+  var s = el.style;
+  s.position = 'fixed'; s.top = r.top + 'px'; s.left = r.left + 'px'; s.width = r.width + 'px'; s.height = r.height + 'px'; s.margin = '0'; s.zIndex = z;
+  el.classList.add('turning');
+}
+function endTurn(){
+  if (!turn) return;
+  clearTimeout(turn.timer);
+  turn.els.forEach(function(el){
+    var s = el.style;
+    s.position = s.top = s.left = s.width = s.height = s.margin = s.zIndex = '';
+    if (!el.getAttribute('style')) el.removeAttribute('style');
+    el.classList.remove('turning', 'turn-out', 'turn-in');
+  });
+  turn = null;
+}
+function canTurn(){ return C.page_turn !== false && !state.all && !instant(); }
 function go(i){
-  state.i = Math.max(0, Math.min(pages.length - 1, i));
+  var from = state.i, to = Math.max(0, Math.min(pages.length - 1, i));
+  endTurn();
+  var a = pages[from].el, b = pages[to].el;
+  var animate = canTurn() && to !== from && a.classList.contains('is-current');
+  var ra = animate ? a.getBoundingClientRect() : null;
+  state.i = to;
   paint();
-  if (state.all) pages[state.i].el.scrollIntoView({block:'start', behavior:'auto'});
-  else scrollTop();
+  if (state.all) { b.scrollIntoView({block:'start', behavior:'auto'}); return; }
+  scrollTop();
+  if (!animate) return;
+  if (to > from) {            /* forward: the old page turns over to the left, and the new page is under it */
+    pin(a, ra, 25); a.classList.add('turn-out'); turn = {els:[a]};
+  } else {                    /* back: the earlier page turns back from the left, over the page that was open */
+    var rb = b.getBoundingClientRect();
+    pin(a, ra, 24); pin(b, rb, 25); b.classList.add('turn-in'); turn = {els:[a, b]};
+  }
+  turn.timer = setTimeout(endTurn, TURN_MS + 80);
 }
 function next(){
   if (state.all) return;
@@ -1020,6 +1069,7 @@ function next(){
 }
 function back(){ if (!state.all && state.i > 0) go(state.i - 1); }
 function setAll(on){
+  endTurn();
   state.all = on;
   paint();
   if (on) scrollTop(); else go(state.i);
@@ -1067,7 +1117,7 @@ document.addEventListener('keydown', function(ev){
   if (ev.key === 'ArrowRight') { ev.preventDefault(); next(); }
   else if (ev.key === 'ArrowLeft') { ev.preventDefault(); back(); }
 });
-window.addEventListener('resize', setTopHeight);
+window.addEventListener('resize', function(){ endTurn(); setTopHeight(); });
 function readHash(){
   var id = location.hash.replace(/^#/, '');
   if (id === 'all') { state.all = true; return; }
@@ -1081,7 +1131,7 @@ function readHash(){
 window.addEventListener('hashchange', function(){
   var id = location.hash.replace(/^#/, '');
   if (id === (state.all ? 'all' : pages[state.i].p.id)) return;
-  readHash(); paint(); scrollTop();
+  endTurn(); readHash(); paint(); scrollTop();
 });
 
 readHash(); paint();
